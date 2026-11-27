@@ -138,41 +138,89 @@ class TestProtobufParser(unittest.TestCase):
 
 class TestPricingAndFormatting(unittest.TestCase):
     def test_model_pricing_tiers(self):
-        # Gemini Pro <= 200k vs > 200k
-        pro = sl.get_model_pricing("gemini-4-argon-high")
-        cost_low_ctx = pro.compute_turn_cost(
-            input_tokens=100_000,
-            output_tokens=10_000,
-            cache_write_tokens=0,
-            cache_read_tokens=0,
+        # Gemini 4 Hydrogen: flat $1.50 / $7.50 / $0.075 across 1M context
+        hydro = sl.get_model_pricing("gemini-4-hydrogen")
+        self.assertAlmostEqual(
+            hydro.compute_turn_cost(100_000, 10_000, 0, 200_000),
+            0.15 + 0.075 + 0.015,
+            places=6,
         )
-        # 0.1M * $1.25 + 0.01M * $10.00 = 0.125 + 0.10 = $0.225
-        self.assertAlmostEqual(cost_low_ctx, 0.225, places=6)
 
-        cost_high_ctx = pro.compute_turn_cost(
-            input_tokens=50_000,
-            output_tokens=10_000,
-            cache_write_tokens=0,
-            cache_read_tokens=200_000,  # total ctx = 250k > 200k
+        # Gemini 4 Neon: flat $3.00 / $15.00 / $0.15 across 1M context (no >200k jump)
+        neon = sl.get_model_pricing("Gemini 4 Neon (High)")
+        self.assertAlmostEqual(
+            neon.compute_turn_cost(50_000, 10_000, 0, 300_000),
+            0.15 + 0.15 + 0.045,
+            places=6,
         )
-        # 0.05M * $2.50 + 0.01M * $15.00 + 0.20M * $0.625 = 0.125 + 0.15 + 0.125 = $0.40
-        self.assertAlmostEqual(cost_high_ctx, 0.40, places=6)
 
-        # Claude Sonnet
+        # Gemini 4 Argon / Carbon: flat $4.00 / $20.00 / $0.20 across 1M context
+        argon = sl.get_model_pricing("gemini-4-argon-high")
+        self.assertAlmostEqual(
+            argon.compute_turn_cost(50_000, 10_000, 0, 200_000),
+            0.20 + 0.20 + 0.04,
+            places=6,
+        )
+
+        # Gemini 3.1 Pro: <= 200k vs > 200k tiers
+        pro = sl.get_model_pricing("gemini-3.1-pro-preview")
+        cost_low_ctx = pro.compute_turn_cost(100_000, 10_000, 0, 0)
+        # 0.1M * $2.00 + 0.01M * $12.00 = 0.20 + 0.12 = $0.32
+        self.assertAlmostEqual(cost_low_ctx, 0.32, places=6)
+
+        cost_high_ctx = pro.compute_turn_cost(50_000, 10_000, 0, 200_000)
+        # 0.05M * $4.00 + 0.01M * $18.00 + 0.20M * $0.40 = 0.20 + 0.18 + 0.08 = $0.46
+        self.assertAlmostEqual(cost_high_ctx, 0.46, places=6)
+
+        # Legacy Gemini 2.5 Pro
+        pro25 = sl.get_model_pricing("gemini-2.5-pro")
+        self.assertAlmostEqual(pro25.compute_turn_cost(100_000, 10_000, 0, 0), 0.225, places=6)
+
+        # Claude Sonnet 5.5 ($2 / $10 / $0.10) vs legacy 4.5 ($3 / $15 / $0.30)
         sonnet = sl.get_model_pricing("claude-sonnet-5-5")
-        cost_sonnet = sonnet.compute_turn_cost(
-            input_tokens=100_000,
-            output_tokens=20_000,
-            cache_write_tokens=0,
-            cache_read_tokens=500_000,
+        self.assertAlmostEqual(
+            sonnet.compute_turn_cost(100_000, 20_000, 0, 500_000),
+            0.20 + 0.20 + 0.05,
+            places=6,
         )
-        # 0.1M * 3.0 + 0.02M * 15.0 + 0.5M * 0.30 = 0.30 + 0.30 + 0.15 = $0.75
-        self.assertAlmostEqual(cost_sonnet, 0.75, places=6)
+        sonnet_old = sl.get_model_pricing("claude-sonnet-4-5")
+        self.assertAlmostEqual(
+            sonnet_old.compute_turn_cost(100_000, 20_000, 0, 500_000),
+            0.30 + 0.30 + 0.15,
+            places=6,
+        )
 
-        # Gemini Flash
+        # Claude Opus 5.5 ($4 / $20 / $0.20) vs legacy 5.0 ($5 / $25 / $0.50)
+        opus = sl.get_model_pricing("claude-opus-5-5")
+        self.assertAlmostEqual(
+            opus.compute_turn_cost(100_000, 10_000, 0, 500_000),
+            0.40 + 0.20 + 0.10,
+            places=6,
+        )
+        opus_old = sl.get_model_pricing("claude-opus-5-0")
+        self.assertAlmostEqual(
+            opus_old.compute_turn_cost(100_000, 10_000, 0, 500_000),
+            0.50 + 0.25 + 0.25,
+            places=6,
+        )
+
+        # Gemini 3.8 Flash ($0.75 / $3.75 / $0.075) & Flash-Lite ($0.25 / $1.50)
         flash = sl.get_model_pricing("gemini-3.8-flash-medium")
-        cost_flash = flash.compute_turn_cost(1_000_000, 100_000, 0, 0)
-        self.assertAlmostEqual(cost_flash, 0.30 + 0.25, places=6)
+        self.assertAlmostEqual(
+            flash.compute_turn_cost(1_000_000, 100_000, 0, 0),
+            0.75 + 0.375,
+            places=6,
+        )
+        flash_lite = sl.get_model_pricing("gemini-3.8-flash-lite")
+        self.assertAlmostEqual(
+            flash_lite.compute_turn_cost(1_000_000, 100_000, 0, 0),
+            0.25 + 0.15,
+            places=6,
+        )
+
+        # Default context window size for Gemini 4 is 1M
+        self.assertEqual(sl.get_default_context_window("gemini-4-neon"), 1_048_576)
+        self.assertEqual(sl.get_default_context_window("claude-opus-5-5"), 200_000)
 
     def test_hud_bar_rendering(self):
         bar_zero = sl.strip_ansi(sl.render_hud_bar(0.0, width=10))
@@ -287,9 +335,102 @@ class TestDatabaseAndSessionAggregation(unittest.TestCase):
         self.assertEqual(m2.cache_read_tokens, 90_000)
         self.assertEqual(m2.output_tokens, 3_000)
         self.assertEqual(m2.subagent_tokens, 22_000)
+        self.assertEqual(m2.subagent_input_tokens, 20_000)
+        self.assertEqual(m2.subagent_cache_read_tokens, 0)
         self.assertGreater(m2.subagent_cost_usd, 0.0)
+        # Unified cache hit ratio includes subagent input tokens: 90k / (15k + 90k + 20k) = 72.0%
+        self.assertAlmostEqual(m2.cache_hit_ratio, (90_000 / 125_000) * 100.0, places=2)
+        # Subagent incremental cache file is also created
+        self.assertTrue((self.cache_dir / f"{sub_id}.json").is_file())
         # Avg session speed: (1000 + 2000) / (20 + 40) = 3000 / 60 = 50.0 tok/s
         self.assertAlmostEqual(m2.avg_session_tps, 50.0, places=2)
+
+    def test_v15_compat_stdin_fallback_ctx_guard_and_zero_cache(self):
+        conv_id = "session-via-session-id"
+        t1 = build_synthetic_gen_metadata_blob(
+            model_name="gemini-4-neon",
+            input_tokens=10_000,
+            output_tokens=1_000,
+            cache_read_tokens=0,
+            estimated_ctx=10_000,
+            max_ctx=512_000,
+            ttft_sec=2,
+            ttft_nanos=0,
+            stream_sec=8,
+            stream_nanos=0,
+        )
+        self._create_conv_db(conv_id, [(1, t1)])
+
+        # 1. session_id fallback + workspace.branch + tool_use spinner + Cache 0% visibility
+        out_v15 = sl.strip_ansi(
+            sl.render_statusline(
+                {
+                    "session_id": conv_id,
+                    "model": {
+                        "id": "gemini-4-neon",
+                        "display_name": "Gemini 4 Neon",
+                        "effort": "High",
+                    },
+                    "workspace": {"branch": "feat/v15"},
+                    "agent_state": "tool_use",
+                    "terminal_width": 180,
+                },
+                app_data_dir=self.app_dir,
+            )
+        )
+        self.assertIn("⎇ feat/v15", out_v15)
+        self.assertIn("(Cache 0%)", out_v15)
+        self.assertIn("⚡ 100.0 tok/s ⟳", out_v15)
+
+        # 2. Stdin fallback: do NOT mix single-turn current_usage input with cumulative total_output_tokens;
+        # guard CTX against cumulative total_input_tokens; accept numeric cost.estimated; work in Tier 3b
+        stdin_only = {
+            "conversation_id": "no-db-conv",
+            "model": {
+                "id": "gemini-4-neon",
+                "display_name": "Gemini 4 Neon",
+                "effort": "High",
+            },
+            "cycle_mode": "auto",
+            "context_window": {
+                "total_input_tokens": 900_000,  # cumulative > window
+                "total_output_tokens": 150_000,  # cumulative output
+                "context_window_size": 512_000,
+                "used_percentage": 25.0,
+                "current_usage": {
+                    "input_tokens": 8_000,
+                    "output_tokens": 2_000,
+                    "cache_read_input_tokens": 120_000,
+                },
+            },
+            "cost": {"estimated": 0.42},
+            "terminal_width": 180,
+        }
+        out_wide = sl.strip_ansi(
+            sl.render_statusline(stdin_only, app_data_dir=self.app_dir)
+        )
+        # CTX uses current_usage (128k / 512k = 25.0%), NOT cumulative 900k
+        self.assertIn("25.0% (128k/512k)", out_wide)
+        # Total tokens uses same-scope single-turn (8k + 120k + 2k = 130k), NOT 278k
+        self.assertIn("Σ 130k (Cache 94%)", out_wide)
+        # Numeric cost.estimated ($0.42) overrides lower single-turn estimate
+        self.assertIn("$0.420", out_wide)
+
+        # Tier 3b narrow width (~95 cols) still shows non-zero tokens & cost from stdin fallback
+        narrow_stdin = dict(stdin_only, terminal_width=95)
+        out_tier3b = sl.strip_ansi(
+            sl.render_statusline(narrow_stdin, app_data_dir=self.app_dir)
+        )
+        self.assertIn("Σ 130k", out_tier3b)
+        self.assertIn("$0.420", out_tier3b)
+
+        # Boolean cost.estimated must be ignored (not treated as $1.00)
+        bool_cost_stdin = dict(stdin_only, cost={"estimated": True})
+        out_bool = sl.strip_ansi(
+            sl.render_statusline(bool_cost_stdin, app_data_dir=self.app_dir)
+        )
+        # Neon single-turn: 8k*$3 + 2k*$15 + 120k*$0.15 = 0.024 + 0.030 + 0.018 = $0.072
+        self.assertIn("$0.072", out_bool)
 
     def test_native_and_slimmed_sections(self):
         conv_id = "test-slim-session"
@@ -573,7 +714,8 @@ class TestCLIIntegration(unittest.TestCase):
             self.assertIn("Gemini 4 Argon (High) · accept-edits", plain)
             self.assertIn("CTX [█████░░░░░] 50.0% (128k/256k)", plain)
             self.assertIn("Σ 133k (Cache 94%)", plain)
-            self.assertIn("$0.098", plain)
+            # Argon pricing: 8k*$4 + 5k*$20 + 120k*$0.20 = $0.156
+            self.assertIn("$0.156", plain)
             self.assertNotIn("5h:77%", plain)
 
             res_det = subprocess.run(

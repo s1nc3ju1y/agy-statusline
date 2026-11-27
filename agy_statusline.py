@@ -110,8 +110,46 @@ class ModelPricing:
         return (total_in * p_in + output_tokens * p_out) / 1_000_000.0
 
 
-# Standard API Pricing Table (USD / 1M tokens) aligned with agy built-in pricing & official API tiers
+# Standard API Pricing Table (USD / 1M tokens) aligned with 2026-11 official API rates
+# Gemini 4 family: flat pricing across 1M context window with 95% implicit cache discount.
+# Note: Gemini 4 Argon / Carbon introductory rate ($2/$10/$0.10) transitions to standard rate
+# ($4/$20/$0.20) on 2026-12-01; standard rate is used here.
+PRICING_GEMINI_4_HYDROGEN = ModelPricing(
+    input_per_m=1.50,
+    output_per_m=7.50,
+    cache_write_per_m=1.50,
+    cache_read_per_m=0.075,
+)
+
+PRICING_GEMINI_4_NEON = ModelPricing(
+    input_per_m=3.00,
+    output_per_m=15.00,
+    cache_write_per_m=3.00,
+    cache_read_per_m=0.15,
+)
+
+PRICING_GEMINI_4_ARGON = ModelPricing(
+    input_per_m=4.00,
+    output_per_m=20.00,
+    cache_write_per_m=4.00,
+    cache_read_per_m=0.20,
+)
+
+# Gemini 3.1 Pro (tiered at 200k prompt tokens)
 PRICING_GEMINI_PRO = ModelPricing(
+    input_per_m=2.00,
+    output_per_m=12.00,
+    cache_write_per_m=2.00,
+    cache_read_per_m=0.20,
+    high_ctx_threshold=200_000,
+    high_input_per_m=4.00,
+    high_output_per_m=18.00,
+    high_cache_write_per_m=4.00,
+    high_cache_read_per_m=0.40,
+)
+
+# Legacy Gemini 2.5 Pro (tiered at 200k prompt tokens)
+PRICING_GEMINI_25_PRO = ModelPricing(
     input_per_m=1.25,
     output_per_m=10.00,
     cache_write_per_m=1.25,
@@ -123,21 +161,45 @@ PRICING_GEMINI_PRO = ModelPricing(
     high_cache_read_per_m=0.625,
 )
 
+# Gemini 3.8 / 3.7 Flash (introductory rate through 2026-12-31; standard $1.50/$7.50/$0.15 from 2027-01-01)
 PRICING_GEMINI_FLASH = ModelPricing(
-    input_per_m=0.30,
-    output_per_m=2.50,
-    cache_write_per_m=0.30,
-    cache_read_per_m=0.0375,
+    input_per_m=0.75,
+    output_per_m=3.75,
+    cache_write_per_m=0.75,
+    cache_read_per_m=0.075,
 )
 
+PRICING_GEMINI_FLASH_LITE = ModelPricing(
+    input_per_m=0.25,
+    output_per_m=1.50,
+    cache_write_per_m=0.25,
+    cache_read_per_m=0.025,
+)
+
+# Claude 5.5 family (0.05x cache read, 1.25x 5m cache write)
 PRICING_CLAUDE_SONNET = ModelPricing(
+    input_per_m=2.00,
+    output_per_m=10.00,
+    cache_write_per_m=2.50,
+    cache_read_per_m=0.10,
+)
+
+PRICING_CLAUDE_OPUS = ModelPricing(
+    input_per_m=4.00,
+    output_per_m=20.00,
+    cache_write_per_m=5.00,
+    cache_read_per_m=0.20,
+)
+
+# Legacy Claude 4.x / Opus 5.0 pricing
+PRICING_CLAUDE_SONNET_LEGACY = ModelPricing(
     input_per_m=3.00,
     output_per_m=15.00,
     cache_write_per_m=3.75,
     cache_read_per_m=0.30,
 )
 
-PRICING_CLAUDE_OPUS = ModelPricing(
+PRICING_CLAUDE_OPUS_LEGACY = ModelPricing(
     input_per_m=5.00,
     output_per_m=25.00,
     cache_write_per_m=6.25,
@@ -155,15 +217,28 @@ PRICING_GPT_OSS = ModelPricing(
 def get_model_pricing(model_name: str) -> ModelPricing:
     """Resolve API pricing table for an agy model ID or display name."""
     norm = (model_name or "").strip().lower()
+    if "hydrogen" in norm:
+        return PRICING_GEMINI_4_HYDROGEN
+    if "neon" in norm:
+        return PRICING_GEMINI_4_NEON
+    if "argon" in norm or "carbon" in norm:
+        return PRICING_GEMINI_4_ARGON
+    if "flash-lite" in norm or "flash lite" in norm:
+        return PRICING_GEMINI_FLASH_LITE
     if "flash" in norm:
         return PRICING_GEMINI_FLASH
     if "sonnet" in norm:
+        if any(tag in norm for tag in ("4.6", "4-6", "4.5", "4-5", "4.0", "4-0", "3.7", "3-7", "3.5", "3-5")):
+            return PRICING_CLAUDE_SONNET_LEGACY
         return PRICING_CLAUDE_SONNET
     if "opus" in norm:
+        if any(tag in norm for tag in ("4.6", "4-6", "4.5", "4-5", "4.1", "4-1", "4.0", "4-0", "5.0", "5-0")):
+            return PRICING_CLAUDE_OPUS_LEGACY
         return PRICING_CLAUDE_OPUS
     if "gpt-oss" in norm or "llama" in norm:
         return PRICING_GPT_OSS
-    # Default to Gemini Pro / Gemini 4 Argon pricing
+    if "2.5" in norm or "2-5" in norm:
+        return PRICING_GEMINI_25_PRO
     return PRICING_GEMINI_PRO
 
 
@@ -174,7 +249,7 @@ def get_default_context_window(model_name: str) -> int:
         return 200_000
     if "gpt-oss" in norm:
         return 128_000
-    return 256_000
+    return 1_048_576
 
 
 # ---------------------------------------------------------------------------
@@ -367,6 +442,9 @@ class SessionMetrics:
     uncached_cost_usd: float = 0.0
     subagent_cost_usd: float = 0.0
     subagent_tokens: int = 0
+    subagent_input_tokens: int = 0
+    subagent_cache_write_tokens: int = 0
+    subagent_cache_read_tokens: int = 0
 
     # Latest turn context window metadata from DB
     latest_estimated_context: int = 0
@@ -390,15 +468,25 @@ class SessionMetrics:
         return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
 
     @property
+    def all_input_context_tokens(self) -> int:
+        return (
+            self.total_input_context_tokens
+            + self.subagent_input_tokens
+            + self.subagent_cache_read_tokens
+            + self.subagent_cache_write_tokens
+        )
+
+    @property
     def total_tokens(self) -> int:
         return self.total_input_context_tokens + self.output_tokens + self.subagent_tokens
 
     @property
     def cache_hit_ratio(self) -> float:
-        total_in = self.total_input_context_tokens
+        total_in = self.all_input_context_tokens
         if total_in <= 0:
             return 0.0
-        return (self.cache_read_tokens / total_in) * 100.0
+        total_cache_read = self.cache_read_tokens + self.subagent_cache_read_tokens
+        return (total_cache_read / total_in) * 100.0
 
     def add_turn(self, turn: TurnTelemetry, default_model: str = "") -> None:
         self.turns_count += 1
@@ -473,6 +561,9 @@ def resolve_app_data_dir(stdin_data: dict[str, Any]) -> Path:
     return Path.home() / ".gemini" / "antigravity-cli"
 
 
+CACHE_SCHEMA_VERSION = 2
+
+
 def _get_cache_path(conversation_id: str) -> Path:
     cache_root = os.environ.get("AGY_STATUSLINE_CACHE_DIR")
     if cache_root:
@@ -481,6 +572,10 @@ def _get_cache_path(conversation_id: str) -> Path:
         uid = getattr(os, "getuid", lambda: getpass.getuser())()
         base = Path(tempfile.gettempdir()) / f"agy-statusline-{uid}"
     base.mkdir(parents=True, exist_ok=True)
+    try:
+        base.chmod(0o700)
+    except Exception:
+        pass
     safe_id = re.sub(r"[^a-zA-Z0-9_.-]", "_", conversation_id)
     return base / f"{safe_id}.json"
 
@@ -540,13 +635,13 @@ def _find_subagent_conversation_ids(app_data_dir: Path, parent_conv_id: str) -> 
         return []
 
 
-def load_session_metrics(
+def _load_single_conv_metrics(
     conversation_id: str,
     app_data_dir: Path,
     default_model: str = "",
     use_cache: bool = True,
 ) -> SessionMetrics:
-    """Load and aggregate `SessionMetrics` for `conversation_id` with incremental caching."""
+    """Load incremental `SessionMetrics` for a single conversation DB without subagents."""
     metrics = SessionMetrics()
     if not conversation_id:
         return metrics
@@ -559,7 +654,7 @@ def load_session_metrics(
     if cache_path and cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("version") == 1:
+            if isinstance(cached, dict) and cached.get("version") == CACHE_SCHEMA_VERSION:
                 m_data = cached.get("metrics", {})
                 metrics = SessionMetrics(
                     **{
@@ -585,33 +680,55 @@ def load_session_metrics(
     except Exception:
         return metrics
 
-    # Aggregate any child subagents
-    sub_ids = _find_subagent_conversation_ids(app_data_dir, conversation_id)
-    if sub_ids:
-        sub_cost = 0.0
-        sub_tok = 0
-        for sub_id in sub_ids:
-            sub_db = app_data_dir / "conversations" / f"{sub_id}.db"
-            if not sub_db.is_file():
-                continue
-            try:
-                _, _, sub_turns = _query_db_turns(sub_db, after_idx=-1)
-                sub_metrics = SessionMetrics()
-                for st in sub_turns:
-                    sub_metrics.add_turn(st, default_model=default_model)
-                sub_cost += sub_metrics.total_cost_usd
-                sub_tok += sub_metrics.total_tokens
-            except Exception:
-                continue
-        metrics.subagent_cost_usd = sub_cost
-        metrics.subagent_tokens = sub_tok
-
     if cache_path and new_turns:
         try:
-            payload = {"version": 1, "metrics": asdict(metrics)}
+            payload = {"version": CACHE_SCHEMA_VERSION, "metrics": asdict(metrics)}
             cache_path.write_text(json.dumps(payload), encoding="utf-8")
         except Exception:
             pass
+
+    return metrics
+
+
+def load_session_metrics(
+    conversation_id: str,
+    app_data_dir: Path,
+    default_model: str = "",
+    use_cache: bool = True,
+) -> SessionMetrics:
+    """Load and aggregate `SessionMetrics` for `conversation_id` with incremental caching."""
+    metrics = _load_single_conv_metrics(
+        conversation_id=conversation_id,
+        app_data_dir=app_data_dir,
+        default_model=default_model,
+        use_cache=use_cache,
+    )
+    if not conversation_id:
+        return metrics
+
+    # Reset subagent rollups before recomputing from incrementally cached child conversations
+    metrics.subagent_cost_usd = 0.0
+    metrics.subagent_tokens = 0
+    metrics.subagent_input_tokens = 0
+    metrics.subagent_cache_write_tokens = 0
+    metrics.subagent_cache_read_tokens = 0
+
+    sub_ids = _find_subagent_conversation_ids(app_data_dir, conversation_id)
+    if sub_ids:
+        for sub_id in sub_ids:
+            if sub_id == conversation_id:
+                continue
+            sub_metrics = _load_single_conv_metrics(
+                conversation_id=sub_id,
+                app_data_dir=app_data_dir,
+                default_model=default_model,
+                use_cache=use_cache,
+            )
+            metrics.subagent_cost_usd += sub_metrics.total_cost_usd
+            metrics.subagent_tokens += sub_metrics.total_tokens
+            metrics.subagent_input_tokens += sub_metrics.input_tokens
+            metrics.subagent_cache_write_tokens += sub_metrics.cache_write_tokens
+            metrics.subagent_cache_read_tokens += sub_metrics.cache_read_tokens
 
     return metrics
 
@@ -744,7 +861,8 @@ def build_native_section(
     # 4. VCS branch (optional when in a git workspace and space permits)
     if include_vcs and not compact:
         vcs_info = stdin_data.get("vcs") or {}
-        branch = str(vcs_info.get("branch") or "").strip()
+        ws_info = stdin_data.get("workspace") or {}
+        branch = str(vcs_info.get("branch") or ws_info.get("branch") or "").strip()
         if branch:
             dirty = f"{FG_YELLOW}*{RESET}" if vcs_info.get("dirty") else ""
             parts.append(f"{FG_MUTED}⎇ {branch}{dirty}{RESET}")
@@ -900,6 +1018,65 @@ def build_quota_section(
     return f"{head} {' '.join(parts)}"
 
 
+def _extract_stdin_cost_usd(stdin_data: dict[str, Any]) -> float:
+    """Extract numeric USD cost from `stdin_data['cost']` (`total_usd` or numeric `estimated`)."""
+    stdin_cost = stdin_data.get("cost")
+    if not isinstance(stdin_cost, dict):
+        return 0.0
+    for key in ("total_usd", "estimated"):
+        val = stdin_cost.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            return float(val)
+    return 0.0
+
+
+def _resolve_usage_and_cost(
+    stdin_data: dict[str, Any],
+    metrics: SessionMetrics,
+    model_name: str,
+) -> tuple[int, float, bool, float]:
+    """Return `(total_tokens, cache_hit_ratio, has_cache_breakdown, cost_usd)` consistently across tiers."""
+    cw = stdin_data.get("context_window") or {}
+    cur = cw.get("current_usage") or {}
+
+    if metrics.turns_count > 0:
+        total_tok = metrics.total_tokens
+        cache_ratio = metrics.cache_hit_ratio
+        has_cache_info = metrics.all_input_context_tokens > 0
+        cost_usd = metrics.total_cost_usd + metrics.subagent_cost_usd
+    else:
+        # Fallback to stdin when DB has no rows yet; keep input and output in the same scope
+        in_uncached = int(cur.get("input_tokens") or 0)
+        cache_read = int(cur.get("cache_read_input_tokens") or 0)
+        cache_write = int(cur.get("cache_creation_input_tokens") or 0)
+        has_cur_in = (in_uncached + cache_read + cache_write) > 0
+
+        if has_cur_in:
+            out_tokens = int(cur.get("output_tokens") or 0)
+            total_in = in_uncached + cache_read + cache_write
+            total_tok = total_in + out_tokens
+            cache_ratio = (cache_read / total_in * 100.0) if total_in > 0 else 0.0
+            has_cache_info = True
+            cost_usd = get_model_pricing(model_name).compute_turn_cost(
+                in_uncached, out_tokens, cache_write, cache_read
+            )
+        else:
+            total_in = int(cw.get("total_input_tokens") or 0)
+            out_tokens = int(cw.get("total_output_tokens") or cur.get("output_tokens") or 0)
+            total_tok = total_in + out_tokens
+            cache_ratio = 0.0
+            has_cache_info = False
+            cost_usd = get_model_pricing(model_name).compute_turn_cost(
+                total_in, out_tokens, 0, 0
+            )
+
+    explicit_usd = _extract_stdin_cost_usd(stdin_data)
+    if explicit_usd > cost_usd:
+        cost_usd = explicit_usd
+
+    return total_tok, cache_ratio, has_cache_info, cost_usd
+
+
 def build_context_section(
     stdin_data: dict[str, Any],
     metrics: SessionMetrics,
@@ -912,29 +1089,58 @@ def build_context_section(
     cw = stdin_data.get("context_window") or {}
     cur_usage = cw.get("current_usage") or {}
 
-    # 1. Resolve current context tokens used
-    used_tokens = int(cw.get("total_input_tokens") or 0)
-    if used_tokens <= 0 and metrics.latest_estimated_context > 0:
-        used_tokens = metrics.latest_estimated_context
-    if used_tokens <= 0:
-        used_tokens = (
-            int(cur_usage.get("input_tokens") or 0)
-            + int(cur_usage.get("cache_read_input_tokens") or 0)
-            + int(cur_usage.get("cache_creation_input_tokens") or 0)
-        )
-
-    # 2. Resolve max context window size
+    # 1. Resolve max context window size
     max_tokens = int(cw.get("context_window_size") or 0)
     if max_tokens <= 0 and metrics.latest_max_context > 0:
         max_tokens = metrics.latest_max_context
     if max_tokens <= 0:
         max_tokens = get_default_context_window(model_name)
 
+    # 2. Resolve current context tokens used (guard against cumulative total_input_tokens)
+    cur_ctx_tokens = (
+        int(cur_usage.get("input_tokens") or 0)
+        + int(cur_usage.get("cache_read_input_tokens") or 0)
+        + int(cur_usage.get("cache_creation_input_tokens") or 0)
+    )
+    cw_total_in = int(cw.get("total_input_tokens") or 0)
+    raw_used_pct = cw.get("used_percentage")
+    used_pct_val = (
+        float(raw_used_pct)
+        if isinstance(raw_used_pct, (int, float)) and not isinstance(raw_used_pct, bool) and raw_used_pct > 0
+        else 0.0
+    )
+
+    used_tokens = 0
+    if cw_total_in > 0:
+        cw_pct = (cw_total_in / max_tokens) * 100.0 if max_tokens > 0 else 0.0
+        # Detect cumulative total_input_tokens that exceeds the window or diverges from used_percentage
+        looks_cumulative = (
+            (
+                max_tokens > 0
+                and cw_total_in > max_tokens
+                and (
+                    0 < cur_ctx_tokens <= max_tokens
+                    or 0 < metrics.latest_estimated_context <= max_tokens
+                    or 0 < used_pct_val < 100.0
+                )
+            )
+            or (used_pct_val > 0 and cw_pct > used_pct_val + 15.0)
+        )
+        if not looks_cumulative:
+            used_tokens = cw_total_in
+
+    if used_tokens <= 0 and metrics.latest_estimated_context > 0:
+        used_tokens = metrics.latest_estimated_context
+    if used_tokens <= 0 and cur_ctx_tokens > 0:
+        used_tokens = cur_ctx_tokens
+    if used_tokens <= 0 and used_pct_val > 0 and max_tokens > 0:
+        used_tokens = int(round((used_pct_val / 100.0) * max_tokens))
+
     # 3. Compute percentage
     if max_tokens > 0 and used_tokens > 0:
         pct = (used_tokens / max_tokens) * 100.0
-    elif cw.get("used_percentage"):
-        pct = float(cw.get("used_percentage") or 0.0)
+    elif used_pct_val > 0:
+        pct = used_pct_val
     else:
         pct = 0.0
 
@@ -967,34 +1173,9 @@ def build_usage_and_cost_section(
     minimal: bool = False,
 ) -> str:
     """Build Section 2: Slimmed session-level token total, cache hit rate, and equivalent API cost."""
-    cw = stdin_data.get("context_window") or {}
-    cur = cw.get("current_usage") or {}
-
-    if metrics.turns_count > 0:
-        total_tok = metrics.total_tokens
-        cache_ratio = metrics.cache_hit_ratio
-        cost_usd = metrics.total_cost_usd + metrics.subagent_cost_usd
-    else:
-        # Fallback to stdin current_usage / context_window when DB has no rows yet
-        in_uncached = int(cur.get("input_tokens") or 0)
-        cache_read = int(cur.get("cache_read_input_tokens") or 0)
-        cache_write = int(cur.get("cache_creation_input_tokens") or 0)
-        out_total = int(cw.get("total_output_tokens") or cur.get("output_tokens") or 0)
-        if in_uncached == 0 and cache_read == 0:
-            in_uncached = int(cw.get("total_input_tokens") or 0)
-        total_in = in_uncached + cache_read + cache_write
-        total_tok = total_in + out_total
-        cache_ratio = (cache_read / total_in * 100.0) if total_in > 0 else 0.0
-        pricing = get_model_pricing(model_name)
-        cost_usd = pricing.compute_turn_cost(
-            in_uncached, out_total, cache_write, cache_read
-        )
-
-    # Check if stdin provides a higher explicit cost
-    stdin_cost = stdin_data.get("cost") or {}
-    explicit_usd = float(stdin_cost.get("total_usd") or 0.0)
-    if explicit_usd > cost_usd:
-        cost_usd = explicit_usd
+    total_tok, cache_ratio, has_cache_info, cost_usd = _resolve_usage_and_cost(
+        stdin_data, metrics, model_name
+    )
 
     cost_str = f"{FG_GOLD}{BOLD}💰 {format_usd(cost_usd)}{RESET}"
 
@@ -1005,13 +1186,13 @@ def build_usage_and_cost_section(
         )
 
     if compact:
-        cache_str = f" {FG_MUTED}(C:{cache_ratio:.0f}%){RESET}" if cache_ratio > 0 else ""
+        cache_str = f" {FG_MUTED}(C:{cache_ratio:.0f}%){RESET}" if has_cache_info else ""
         return (
             f"{FG_LABEL}Σ{RESET} {FG_TEXT}{BOLD}{format_tokens(total_tok)}{RESET}"
             f"{cache_str} {FG_MUTED}·{RESET} {cost_str}"
         )
 
-    cache_str = f" {FG_MUTED}(Cache {cache_ratio:.0f}%){RESET}" if cache_ratio > 0 else ""
+    cache_str = f" {FG_MUTED}(Cache {cache_ratio:.0f}%){RESET}" if has_cache_info else ""
     return (
         f"{FG_LABEL}Σ{RESET} {FG_TEXT}{BOLD}{format_tokens(total_tok)}{RESET}"
         f"{cache_str} {FG_MUTED}·{RESET} {cost_str}"
@@ -1024,7 +1205,7 @@ def build_speed_section(
 ) -> str:
     """Build Section 3: Slimmed last-turn token generation speed (tok/s only)."""
     agent_state = (stdin_data.get("agent_state") or "").lower()
-    is_working = agent_state in ("working", "thinking", "streaming", "running")
+    is_working = agent_state in ("working", "thinking", "streaming", "running", "tool_use")
     spin_badge = f" {FG_CYAN}⟳{RESET}" if is_working else ""
 
     if metrics.last_turn_tps <= 0.0:
@@ -1056,9 +1237,9 @@ def render_statusline(
         app_data_dir = resolve_app_data_dir(stdin_data)
 
     active_preset = normalize_preset(preset)
-    conv_id = str(stdin_data.get("conversation_id") or "")
+    conv_id = str(stdin_data.get("conversation_id") or stdin_data.get("session_id") or "")
     model_info = stdin_data.get("model") or {}
-    model_id = str(model_info.get("id") or model_info.get("display_name") or "gemini-4-argon")
+    model_id = str(model_info.get("id") or model_info.get("display_name") or "gemini-4-neon")
     term_width = int(stdin_data.get("terminal_width") or 120)
 
     metrics = load_session_metrics(
@@ -1142,10 +1323,10 @@ def render_statusline(
     # Tier 3b: Tight single-line HUD for 90-108 column terminals
     ctx_tight = build_context_section(stdin_data, metrics, model_id, bar_width=5, compact=True)
     ctx_tight = ctx_tight.split("/")[0] + RESET
-    cost_val = metrics.total_cost_usd + metrics.subagent_cost_usd
+    tight_tok, _, _, tight_cost = _resolve_usage_and_cost(stdin_data, metrics, model_id)
     usage_tight = (
-        f"{FG_LABEL}Σ{RESET} {FG_TEXT}{BOLD}{format_tokens(metrics.total_tokens)}{RESET} "
-        f"{FG_GOLD}{BOLD}{format_usd(cost_val)}{RESET}"
+        f"{FG_LABEL}Σ{RESET} {FG_TEXT}{BOLD}{format_tokens(tight_tok)}{RESET} "
+        f"{FG_GOLD}{BOLD}{format_usd(tight_cost)}{RESET}"
     )
     tight_parts = [native_compact, ctx_tight, usage_tight, speed_part]
     if quota_compact:
@@ -1389,8 +1570,8 @@ def run_demo(app_data_dir: Path) -> None:
     sample_payload = {
         "conversation_id": conv_id,
         "model": {
-            "id": "gemini-4-argon-high",
-            "display_name": "Gemini 4 Argon",
+            "id": "gemini-4-neon-high",
+            "display_name": "Gemini 4 Neon",
             "effort": "High",
         },
         "cycle_mode": "auto",
@@ -1398,7 +1579,7 @@ def run_demo(app_data_dir: Path) -> None:
         "context_window": {
             "total_input_tokens": 245_139,
             "total_output_tokens": 145_129,
-            "context_window_size": 1_048_576,
+            "context_window_size": 512_000,
             "current_usage": {
                 "input_tokens": 7_176,
                 "output_tokens": 1_137,
